@@ -2,6 +2,12 @@ import { truncate } from './templates.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// 永久性错误(4xx 且不是 429):重试没用,调用方也据此判断要不要推进 offset / 补发
+export function isPermanentTelegramError(error) {
+  const status = Number(error?.telegramCode ?? error?.status);
+  return status >= 400 && status < 500 && status !== 429;
+}
+
 async function callTelegram({ token, method, body }, opts = {}) {
   const { fetchImpl = fetch, retries = 3, baseDelayMs = 2000, timeoutMs = 15000 } = opts;
   let lastErr;
@@ -19,6 +25,7 @@ async function callTelegram({ token, method, body }, opts = {}) {
       lastErr.status = res.status;
       lastErr.telegramCode = resBody.error_code;
     } catch (e) { lastErr = e; }
+    if (isPermanentTelegramError(lastErr)) break;
     if (i < retries - 1) await sleep(baseDelayMs * 2 ** i);
   }
   throw lastErr;

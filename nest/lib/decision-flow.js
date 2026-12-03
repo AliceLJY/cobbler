@@ -1,6 +1,7 @@
 import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readJSON } from './store.js';
+import { isPermanentTelegramError } from './tg-send.js';
 import {
   hasOption, keyboard, listDecisions, loadDecision, newId, nextDayAt, optionLabel, parseCb, saveDecision,
 } from './decisions.js';
@@ -21,10 +22,7 @@ const exists = (p) => access(p).then(() => true, () => false);
 const queueDir = (opsDir) => join(opsDir, 'release-queue');
 const reqPath = (opsDir, id) => join(queueDir(opsDir), `${id}.req.json`);
 
-export function isPermanentTelegramError(error) {
-  const status = Number(error?.telegramCode ?? error?.status);
-  return status >= 400 && status < 500 && status !== 429;
-}
+export { isPermanentTelegramError };
 
 function reqBody(d) {
   return {
