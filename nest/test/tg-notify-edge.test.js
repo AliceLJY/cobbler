@@ -141,3 +141,19 @@ test('splitForTelegram:硬切时不把 emoji 的两半切到两条消息里', { 
   }
   assert.equal(parts.join(''), text);
 });
+
+test('sendTelegramMessage:永久性 4xx(400 chat not found)只调一次、立即抛;429 / 5xx 照旧重试', async () => {
+  let calls = 0;
+  const t0 = Date.now();
+  await assert.rejects(
+    sendTelegramMessage({ token: 't', chatId: 1, text: 'x' }, { fetchImpl: async () => { calls++; return errRes(400, 'Bad Request: chat not found'); }, baseDelayMs: 200 }),
+    (e) => e.telegramCode === 400,
+  );
+  assert.equal(calls, 1);
+  assert.ok(Date.now() - t0 < 150, '没有退避等待');
+  for (const status of [429, 503]) {
+    calls = 0;
+    await assert.rejects(sendTelegramMessage({ token: 't', chatId: 1, text: 'x' }, { fetchImpl: async () => { calls++; return errRes(status); }, baseDelayMs: 1 }));
+    assert.equal(calls, 3, String(status));
+  }
+});
