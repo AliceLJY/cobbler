@@ -1,6 +1,5 @@
 // 状态文件的边界(2026-12 补测):文件不存在、内容损坏、内容是合法 JSON 但形状不对、两个任务同时写。
-// 末尾两条「同一文件同时写」标成 todo:按现在的写法会失败(见 PR 说明「疑似 bug」),
-// 不算进失败数,修好之后它们会自己变绿,到时去掉 todo 即可当回归测试。
+// 「同一文件同时写」「并发心跳」「大小不同的并发写」三组是并发回归测试(临时文件名唯一 + 进程内按文件排队)。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
@@ -91,7 +90,7 @@ test('同一文件先后写:后写的赢,读到的总是一份完整 JSON', asyn
   assert.equal((await readJSON(file, null)).i, 19);
 });
 
-test('同一文件被两个任务同时写:两次都应成功,结果是其中一份完整内容', { todo: '疑似 bug:共用 `${file}.tmp`,后到的 rename 报 ENOENT' }, async () => {
+test('同一文件被两个任务同时写:两次都应成功,结果是其中一份完整内容', async () => {
   const d = await fresh();
   const file = join(d, 'x.json');
   const r = await Promise.allSettled([writeJSONAtomic(file, { a: 1 }), writeJSONAtomic(file, { b: 2 })]);
@@ -100,9 +99,31 @@ test('同一文件被两个任务同时写:两次都应成功,结果是其中一
   assert.ok(JSON.stringify(final) === '{"a":1}' || JSON.stringify(final) === '{"b":2}', JSON.stringify(final));
 });
 
-test('两次心跳同时到:两条都应记下', { todo: '疑似 bug:读-改-写没有串行,且共用 .tmp,丢一条并抛 ENOENT' }, async () => {
+test('两次心跳同时到:两条都应记下', async () => {
   const d = await fresh();
   const r = await Promise.allSettled([appendHeartbeat(d, 'h1'), appendHeartbeat(d, 'h2')]);
   assert.deepEqual(r.map((x) => x.status), ['fulfilled', 'fulfilled']);
   assert.deepEqual((await readJSON(join(d, 'heartbeats.json'), [])).sort(), ['h1', 'h2']);
+});
+
+test('两个大小不同的并发写之后,文件是合法 JSON,且不留 .tmp', async () => {
+  for (const size of [2000, 200000]) {
+    const d = await fresh();
+    const file = join(d, 'x.json');
+    const r = await Promise.allSettled([
+      writeJSONAtomic(file, { a: 'x'.repeat(size) }),
+      writeJSONAtomic(file, { b: 'y'.repeat(Math.floor(size / 3)) }),
+    ]);
+    assert.deepEqual(r.map((x) => x.status), ['fulfilled', 'fulfilled']);
+    const final = JSON.parse(await readFile(file, 'utf8'));
+    assert.ok(final.a || final.b);
+    assert.deepEqual(await readdir(d), ['x.json']);
+  }
+});
+
+test('并发心跳 20 条:一条不丢', async () => {
+  const d = await fresh();
+  const r = await Promise.allSettled(Array.from({ length: 20 }, (_, i) => appendHeartbeat(d, `h${i}`)));
+  assert.ok(r.every((x) => x.status === 'fulfilled'));
+  assert.equal((await readJSON(join(d, 'heartbeats.json'), [])).length, 20);
 });
